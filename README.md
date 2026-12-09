@@ -27,6 +27,11 @@ claude mcp add --transport http wcd https://wayback-labs.sf.archive.org/wcd-mcp/
 Add `--scope user` to have it in every project. Other MCP clients that take a server URL (for example Claude's
 custom connectors, Cursor, VS Code, the MCP Inspector) only need the address above.
 
+If your client says `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`: the site's certificate is from Let's Encrypt's newer chain
+(intermediate `YE2`, root `ISRG Root YE`, cross-signed by `ISRG Root X2` and `X1`), and a machine that sets its own CA bundle
+(for example `NODE_OPTIONS=--use-openssl-ca` with `SSL_CERT_FILE`) may not have those roots. Clients with default settings
+connect fine; otherwise update the CA bundle or run the server yourself (below).
+
 ## Run it yourself (stdio)
 
 Needs [uv](https://docs.astral.sh/uv/). The script lists its own dependencies (`mcp<2`, `httpx`).
