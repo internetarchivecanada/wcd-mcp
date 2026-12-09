@@ -1,0 +1,182 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["mcp>=1.2,<2", "httpx>=0.27"]
+# ///
+"""MCP server for the Wikipedia Citations Database (WCD) at https://wayback-labs.sf.archive.org/wcd/
+
+The WCD holds every footnote, short footnote, citation template and external link of the English Wikipedia articles
+in one dump, parsed from their wikitext, plus each URL they cite and every external link on the rendered page.
+Each page of the site answers ?format=json; this server turns those pages into tools. It only reads.
+
+Run:  uv run --script server.py            (stdio transport)
+Set WCD_BASE to point it at another copy of the site.
+"""
+import os
+from typing import Literal, Optional
+from urllib.parse import quote
+
+import httpx
+from mcp.server.fastmcp import FastMCP
+
+BASE = os.environ.get("WCD_BASE", "https://wayback-labs.sf.archive.org/wcd").rstrip("/")
+UA = "wcd-mcp/1.0 (read-only client)"
+# The site stops a search after 30 s; wait a little longer so its own "too slow" message reaches us.
+TIMEOUT = httpx.Timeout(45.0, connect=10.0)
+
+Kind = Literal["ref", "note", "sfn", "cite", "nested", "link"]
+SearchField = Literal["url", "host", "template", "title", "work", "authors", "publisher"]
+
+mcp = FastMCP(
+    "wcd",
+    instructions=(
+        "Read-only access to the Wikipedia Citations Database: the citations and external links of English Wikipedia "
+        "articles, parsed from one Wikipedia dump (see wcd_overview for which). Row kinds: ref = <ref> footnote; "
+        "note = {{efn}}/{{refn}} note; sfn = short footnote; cite = citation template outside a footnote; "
+        "nested = second or later citation template inside a footnote or note (parent_seq = the footnote's seq); "
+        "link = external link outside footnotes. A <ref name=… /> that repeats an earlier footnote is not a new row; "
+        "it adds to that footnote's reuse_count. n_citations counts every kind except link. "
+        "To search by URL give a URL prefix such as 'nytimes.com/1998' (field=url). Searches on title, work, authors "
+        "and publisher match every word you give, in any order, and need words of at least 3 letters to be fast. "
+        "Broad URL-prefix or very common-word searches can hit the site's 30-second limit; the tool then returns an "
+        "error message telling you to narrow the search."
+    ),
+)
+
+
+def _get(path: str, **params) -> dict:
+    params = {k: v for k, v in params.items() if v not in (None, "")}
+    params["format"] = "json"
+    try:
+        r = httpx.get(f"{BASE}/{path.lstrip('/')}", params=params, headers={"User-Agent": UA},
+                      timeout=TIMEOUT, follow_redirects=True)
+    except httpx.HTTPError as e:
+        raise RuntimeError(f"could not reach the WCD site: {e!r}") from e
+    if r.status_code == 404:
+        raise ValueError(f"not found: {path}")
+    if r.status_code == 503:
+        raise RuntimeError("the WCD site says its database is being loaded; try again in a few minutes")
+    r.raise_for_status()
+    return r.json()
+
+
+def _wiki(title: str, rev: Optional[int] = None) -> str:
+    if rev:
+        return f"https://en.wikipedia.org/w/index.php?oldid={rev}"
+    return "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"), safe="/:,()'")
+
+
+def _page(n: Optional[int]) -> int:
+    return max(1, int(n or 1))
+
+
+@mcp.tool()
+def wcd_overview(top_hosts: int = 10) -> dict:
+    """Totals for the whole database, the dump it came from, and the most-cited sites.
+
+    Returns article, citation, URL and site counts, the share of citations with an archive URL, row counts by kind
+    and by citation template, the longest-cited articles, and the top cited sites. Call this first to learn which
+    Wikipedia dump the data is from and what it covers.
+    """
+    s = _get("")["s"]
+    return {
+        "dump": s["meta"].get("dump"),
+        "scope": s["meta"].get("scope"),
+        "loaded_at": s["meta"].get("loaded_at"),
+        "articles": s["articles"], "disambiguation_pages": s["disambig"], "articles_with_no_citation": s["uncited"],
+        "citation_and_link_rows": s["citations"], "distinct_cited_urls": s["cited_urls"],
+        "distinct_cited_sites": s["cited_hosts"], "distinct_external_links_on_rendered_pages": s["linked_urls"],
+        "citations_with_a_url": s["with_url"], "citations_with_an_archive_url": s["with_archive"],
+        "archive_urls": s["archive_urls"], "archive_urls_that_are_wayback_captures": s["wayback_archive"],
+        "rows_by_kind": s["by_kind"], "top_templates": s["templates"],
+        "top_cited_sites": s["hosts"][: max(0, min(top_hosts, len(s["hosts"])))],
+        "most_cited_articles": s["top"],
+        "site": BASE + "/",
+    }
+
+
+@mcp.tool()
+def wcd_find_articles(title_prefix: str = "", sort: Literal["title", "citations"] = "title", page: int = 1) -> dict:
+    """List articles whose title starts with the given text (case-insensitive), 100 per page.
+
+    sort='citations' puts the most-cited articles first. Each row has page_id (use it with wcd_get_article),
+    title, wikitext length in bytes, n citations, how many of them are archived, and the number of external links
+    on the rendered page. An empty prefix lists every article (use sort='citations' for the biggest).
+    """
+    d = _get("articles", q=title_prefix.strip(), sort=sort, page=_page(page))
+    rows = [{**r, "wikipedia_url": _wiki(r["title"]), "wcd_url": f"{BASE}/article/{r['page_id']}"} for r in d["rows"]]
+    return {"rows": rows, "page": d["page"], "more_pages": d["more"]}
+
+
+@mcp.tool()
+def wcd_get_article(page_id: int, kind: Optional[Kind] = None, include_wikitext: bool = False,
+                    max_citations: int = 200, include_unlisted_links: bool = False) -> dict:
+    """One article: its metadata, row counts by kind, and its citations in page order.
+
+    kind filters the rows to one kind. Rows carry the parsed citation fields (template, title, url, archive_url,
+    dates, authors, work, publisher, doi, isbn, pages). include_wikitext adds each row's raw wikitext (large).
+    max_citations caps the rows returned (the article may have thousands; counts_by_kind always shows the totals).
+    include_unlisted_links also returns external links on the rendered page that no citation row contains.
+    """
+    d = _get(f"article/{int(page_id)}", kind=kind)
+    a = d["a"]
+    rows = d["citations"]
+    out_rows = []
+    for c in rows[: max(0, max_citations)]:
+        c = dict(c)
+        if not include_wikitext:
+            c.pop("wikitext", None)
+        out_rows.append({k: v for k, v in c.items() if v not in (None, "", 0) or k in ("seq", "kind")})
+    res = {
+        "page_id": a["page_id"], "title": a["title"], "wikipedia_url": _wiki(a["title"], a.get("rev_id")),
+        "wcd_url": f"{BASE}/article/{a['page_id']}", "revision": a.get("rev_id"), "revision_time": a.get("rev_timestamp"),
+        "wikitext_bytes": a.get("length"), "is_disambiguation": a.get("is_disambig"),
+        "n_citations": a.get("n_citations"), "n_links_outside_footnotes": a.get("n_links"),
+        "n_with_archive_url": a.get("n_archived"), "n_external_links_on_rendered_page": a.get("n_page_links"),
+        "counts_by_kind": {c["kind"]: c["n"] for c in d["counts"]},
+        "kind_filter": kind, "rows_matching": len(rows), "rows_returned": len(out_rows),
+        "citations": out_rows,
+    }
+    if include_unlisted_links:
+        extra = d.get("extra") or []
+        res["links_on_rendered_page_not_in_any_citation"] = extra[:500]
+        res["links_on_rendered_page_not_in_any_citation_total"] = len(extra)
+    return res
+
+
+@mcp.tool()
+def wcd_search_citations(query: str, field: SearchField = "url", kind: Optional[Kind] = None,
+                         archived: Optional[Literal["yes", "no"]] = None, page: int = 1, limit: int = 25) -> dict:
+    """Search citations across all articles, 100 per page, ordered by id (article then position).
+
+    field='url': query is a URL prefix, e.g. 'nytimes.com/1998' or 'https://www.bbc.co.uk/news/' (http/https and
+    www variants are tried). field='host': exact site, e.g. 'nytimes.com'. field='template': a citation template
+    name, e.g. 'cite web'. field='title' | 'work' | 'authors' | 'publisher': every word must appear, in any order
+    (authors are stored as 'Last, First'). kind restricts to one row kind. archived='yes' keeps citations that
+    have an archive URL; 'no' keeps citations with a URL and no archive URL.
+    The site returns 100 rows per page; limit (default 25, max 100) keeps only the first rows of that page to save
+    space, and rows_on_site_page says how many the page had. Ask for page=2 etc. for the next 100.
+    If the site's 30-second limit stops the search, 'error' says so; narrow it and retry.
+    """
+    d = _get("citations", q=query.strip(), **{"in": field}, kind=kind, archived=archived, page=_page(page))
+    keep = d["rows"][: max(1, min(int(limit), 100))]
+    rows = [{**{k: v for k, v in r.items() if v not in (None, "")}, "wcd_url": f"{BASE}/article/{r['page_id']}"}
+            for r in keep]
+    return {"rows": rows, "rows_on_site_page": len(d["rows"]), "page": d["page"], "more_pages": d["more"],
+            "error": d.get("error"),
+            "searched": {"query": query, "field": field, "kind": kind, "archived": archived}}
+
+
+@mcp.tool()
+def wcd_cited_sites(host_prefix: str = "", page: int = 1) -> dict:
+    """List cited sites (hosts), most-cited first, 100 per page; optionally only hosts starting with the text.
+
+    Each row has host, citation count, number of articles, and number of distinct URLs cited on that host.
+    Use the host with wcd_search_citations(field='host') to see its citations.
+    """
+    d = _get("hosts", q=host_prefix.strip(), page=_page(page))
+    return {"rows": d["rows"], "page": d["page"], "more_pages": d["more"]}
+
+
+if __name__ == "__main__":
+    mcp.run()
