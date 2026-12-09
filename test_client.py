@@ -39,6 +39,8 @@ async def main():
             print(len(c2["rows"]), c2["more_pages"], c2["rows"][0].get("url"))
             c3 = await call("wcd_search_citations", query="cite news", field="template", page=2)
             print(len(c3["rows"]), c3["page"])
+            gr = await call("wcd_search_citations", query="ostrom elinor", field="authors", group=True, limit=5)
+            print(gr["grouped"], gr["grouped_first_matches_only"], [(x["n"], x["n_articles"], x["title"][:40], len(x["examples"])) for x in gr["rows"]])
             h = await call("wcd_cited_sites", host_prefix="bbc")
             print([(x["host"], x["citations"]) for x in h["rows"][:3]])
             bad = await call("wcd_get_article", page_id=1)

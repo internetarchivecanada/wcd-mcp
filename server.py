@@ -146,7 +146,8 @@ def wcd_get_article(page_id: int, kind: Optional[Kind] = None, include_wikitext:
 
 @mcp.tool()
 def wcd_search_citations(query: str, field: SearchField = "url", kind: Optional[Kind] = None,
-                         archived: Optional[Literal["yes", "no"]] = None, page: int = 1, limit: int = 25) -> dict:
+                         archived: Optional[Literal["yes", "no"]] = None, page: int = 1, limit: int = 25,
+                         group: bool = False) -> dict:
     """Search citations across all articles, 100 per page, ordered by id (article then position).
 
     field='url': query is a URL prefix, e.g. 'nytimes.com/1998' or 'https://www.bbc.co.uk/news/' (http/https and
@@ -154,17 +155,23 @@ def wcd_search_citations(query: str, field: SearchField = "url", kind: Optional[
     name, e.g. 'cite web'. field='title' | 'work' | 'authors' | 'publisher': every word must appear, in any order
     (authors are stored as 'Last, First'). kind restricts to one row kind. archived='yes' keeps citations that
     have an archive URL; 'no' keeps citations with a URL and no archive URL.
+    group=True collapses citations the site thinks are the same (same URL ignoring http/https, www., #fragment and a
+    trailing slash; else the same DOI; else the same title before any colon and first author; else ISBN; else the same
+    footnote text) into one row each, most-repeated first. Grouped rows add n (times cited), n_articles and examples
+    (up to five articles). It is a best guess, not proof of the same source. If the search matches too many citations
+    to group in 15 s, only the first 10,000 matches are grouped and 'grouped_first_matches_only' is true.
     The site returns 100 rows per page; limit (default 25, max 100) keeps only the first rows of that page to save
     space, and rows_on_site_page says how many the page had. Ask for page=2 etc. for the next 100.
     If the site's 30-second limit stops the search, 'error' says so; narrow it and retry.
     """
-    d = _get("citations", q=query.strip(), **{"in": field}, kind=kind, archived=archived, page=_page(page))
+    d = _get("citations", q=query.strip(), **{"in": field}, kind=kind, archived=archived, page=_page(page),
+             group="1" if group else None)
     keep = d["rows"][: max(1, min(int(limit), 100))]
     rows = [{**{k: v for k, v in r.items() if v not in (None, "")}, "wcd_url": f"{BASE}/article/{r['page_id']}"}
             for r in keep]
     return {"rows": rows, "rows_on_site_page": len(d["rows"]), "page": d["page"], "more_pages": d["more"],
-            "error": d.get("error"),
-            "searched": {"query": query, "field": field, "kind": kind, "archived": archived}}
+            "error": d.get("error"), "grouped": bool(group), "grouped_first_matches_only": bool(d.get("windowed")),
+            "searched": {"query": query, "field": field, "kind": kind, "archived": archived, "group": group}}
 
 
 @mcp.tool()

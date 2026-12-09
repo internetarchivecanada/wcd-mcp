@@ -14,6 +14,7 @@ It calls the site's own JSON pages (every page answers `?format=json`); it needs
 | `wcd_find_articles` | articles whose title starts with some text; sort by title or by citation count; 100 per page |
 | `wcd_get_article` | one article by `page_id`: metadata, counts by kind, and its citations (optionally one kind, with wikitext, with rendered-page links no citation contains) |
 | `wcd_search_citations` | search all citations by URL prefix, site, citation template, or words in title / work / authors / publisher; filter by kind and by archived or not; `limit` rows per call |
+| | `group=true` on `wcd_search_citations` collapses citations that look the same (same URL, DOI, title and first author, ISBN or footnote text) into one row with a count and example articles |
 | `wcd_cited_sites` | cited sites (hosts), most-cited first, optionally by prefix |
 
 Row kinds: `ref` (`<ref>` footnote), `note` (`{{efn}}`, `{{refn}}`), `sfn` (short footnote), `cite` (citation template outside
