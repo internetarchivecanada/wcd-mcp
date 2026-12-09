@@ -9,17 +9,27 @@ The WCD holds every footnote, short footnote, citation template and external lin
 in one dump, parsed from their wikitext, plus each URL they cite and every external link on the rendered page.
 Each page of the site answers ?format=json; this server turns those pages into tools. It only reads.
 
-Run:  uv run --script server.py            (stdio transport)
-Set WCD_BASE to point it at another copy of the site.
+Run:  uv run --script server.py            (stdio transport: the client starts it)
+      WCD_MCP_TRANSPORT=streamable-http uv run --script server.py     (HTTP: one shared server people connect to)
+
+Environment (all optional):
+  WCD_BASE            the site's public address (used for the links in results); default the Wayback Machine Labs site
+  WCD_API_BASE        where to fetch the JSON pages from, if not WCD_BASE (the hosted copy uses http://127.0.0.1:8370)
+  WCD_MCP_TRANSPORT   stdio (default) or streamable-http
+  WCD_MCP_HOST/PORT   HTTP listen address, default 127.0.0.1:8466
+  WCD_MCP_HOSTS       extra Host header values to accept over HTTP, comma separated (the public host name is built in)
 """
 import os
 from typing import Literal, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 
 BASE = os.environ.get("WCD_BASE", "https://wayback-labs.sf.archive.org/wcd").rstrip("/")
+API = os.environ.get("WCD_API_BASE", BASE).rstrip("/")
+PUBLIC_HOST = urlsplit(BASE).netloc
 UA = "wcd-mcp/1.0 (read-only client)"
 # The site stops a search after 30 s; wait a little longer so its own "too slow" message reaches us.
 TIMEOUT = httpx.Timeout(45.0, connect=10.0)
@@ -27,8 +37,12 @@ TIMEOUT = httpx.Timeout(45.0, connect=10.0)
 Kind = Literal["ref", "note", "sfn", "cite", "nested", "link"]
 SearchField = Literal["url", "host", "template", "title", "work", "authors", "publisher"]
 
+_hosts = [PUBLIC_HOST, "127.0.0.1:*", "localhost:*", "[::1]:*"] + [h for h in os.environ.get("WCD_MCP_HOSTS", "").split(",") if h]
 mcp = FastMCP(
     "wcd",
+    host=os.environ.get("WCD_MCP_HOST", "127.0.0.1"), port=int(os.environ.get("WCD_MCP_PORT", "8466")),
+    stateless_http=True, json_response=True,           # no per-client state, so restarts and proxies are harmless
+    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=_hosts),
     instructions=(
         "Read-only access to the Wikipedia Citations Database: the citations and external links of English Wikipedia "
         "articles, parsed from one Wikipedia dump (see wcd_overview for which). Row kinds: ref = <ref> footnote; "
@@ -48,7 +62,7 @@ def _get(path: str, **params) -> dict:
     params = {k: v for k, v in params.items() if v not in (None, "")}
     params["format"] = "json"
     try:
-        r = httpx.get(f"{BASE}/{path.lstrip('/')}", params=params, headers={"User-Agent": UA},
+        r = httpx.get(f"{API}/{path.lstrip('/')}", params=params, headers={"User-Agent": UA},
                       timeout=TIMEOUT, follow_redirects=True)
     except httpx.HTTPError as e:
         raise RuntimeError(f"could not reach the WCD site: {e!r}") from e
@@ -186,4 +200,4 @@ def wcd_cited_sites(host_prefix: str = "", page: int = 1) -> dict:
 
 
 if __name__ == "__main__":
-    mcp.run()
+    mcp.run(transport=os.environ.get("WCD_MCP_TRANSPORT", "stdio"))
