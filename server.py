@@ -53,7 +53,12 @@ mcp = FastMCP(
         "To search by URL give a URL prefix such as 'nytimes.com/1998' (field=url). Searches on title, work, authors "
         "and publisher match every word you give, in any order, and need words of at least 3 letters to be fast. "
         "Broad URL-prefix or very common-word searches can hit the site's 30-second limit; the tool then returns an "
-        "error message telling you to narrow the search."
+        "error message telling you to narrow the search. "
+        "Citations that have a URL carry first_ts: the date of the first revision of the article that contains the URL "
+        "(first_rev is that revision's id), from Wikipedia's edit history as of 2026-11-01. runs > 1 means the URL was "
+        "removed and added again (run_ts is the latest addition); present=false means it was no longer in the article "
+        "at that dump; how says the match was loose if it is not 'exact'. Citations added after 2026-11-01, on newer "
+        "pages, or without a URL have no first_ts."
     ),
 )
 
@@ -129,6 +134,8 @@ def wcd_get_article(page_id: int, kind: Optional[Kind] = None, include_wikitext:
 
     kind filters the rows to one kind. Rows carry the parsed citation fields (template, title, url, archive_url,
     dates, authors, work, publisher, doi, isbn, pages). include_wikitext adds each row's raw wikitext (large).
+    Rows with a URL also carry first_ts (date first added to the article, from the 2026-11-01 edit history), first_rev,
+    run_ts and runs (if removed and re-added), present (false: gone by 2026-11-01) and how (exact or a loose match).
     max_citations caps the rows returned (the article may have thousands; counts_by_kind always shows the totals).
     include_unlisted_links also returns external links on the rendered page that no citation row contains.
     """
@@ -140,7 +147,7 @@ def wcd_get_article(page_id: int, kind: Optional[Kind] = None, include_wikitext:
         c = dict(c)
         if not include_wikitext:
             c.pop("wikitext", None)
-        out_rows.append({k: v for k, v in c.items() if v not in (None, "", 0) or k in ("seq", "kind")})
+        out_rows.append({k: v for k, v in c.items() if v not in (None, "", 0) or k in ("seq", "kind", "present") and v is not None})
     res = {
         "page_id": a["page_id"], "title": a["title"], "wikipedia_url": _wiki(a["title"], a.get("rev_id")),
         "wcd_url": f"{BASE}/article/{a['page_id']}", "revision": a.get("rev_id"), "revision_time": a.get("rev_timestamp"),
@@ -161,7 +168,8 @@ def wcd_get_article(page_id: int, kind: Optional[Kind] = None, include_wikitext:
 @mcp.tool()
 def wcd_search_citations(query: str, field: SearchField = "url", kind: Optional[Kind] = None,
                          archived: Optional[Literal["yes", "no"]] = None, page: int = 1, limit: int = 25,
-                         group: bool = False) -> dict:
+                         group: bool = False, added_from: Optional[str] = None, added_to: Optional[str] = None,
+                         sort: Optional[Literal["oldest_added", "newest_added"]] = None) -> dict:
     """Search citations across all articles, 100 per page, ordered by id (article then position).
 
     field='url': query is a URL prefix, e.g. 'nytimes.com/1998' or 'https://www.bbc.co.uk/news/' (http/https and
@@ -174,18 +182,26 @@ def wcd_search_citations(query: str, field: SearchField = "url", kind: Optional[
     footnote text) into one row each, most-repeated first. Grouped rows add n (times cited), n_articles and examples
     (up to five articles). It is a best guess, not proof of the same source. If the search matches too many citations
     to group in 15 s, only the first 10,000 matches are grouped and 'grouped_first_matches_only' is true.
+    added_from / added_to keep citations whose URL first appeared in the article within that period, written as
+    '2019', '2019-05' or '2019-05-17' (added_to is inclusive of that year, month or day), e.g. added_from='2015',
+    added_to='2016' for citations first added in 2015 or 2016. They also work with an empty query when you give a
+    kind or a date range. sort='oldest_added' or 'newest_added' orders results by that date and leaves out citations
+    that have no date. Result rows carry first_ts, first_rev, run_ts, runs, present and how (see wcd_get_article);
+    grouped rows carry first_min and first_max, the earliest and latest first-added dates in the group.
     The site returns 100 rows per page; limit (default 25, max 100) keeps only the first rows of that page to save
     space, and rows_on_site_page says how many the page had. Ask for page=2 etc. for the next 100.
     If the site's 30-second limit stops the search, 'error' says so; narrow it and retry.
     """
     d = _get("citations", q=query.strip(), **{"in": field}, kind=kind, archived=archived, page=_page(page),
-             group="1" if group else None)
+             group="1" if group else None, since=added_from, until=added_to,
+             sort={"oldest_added": "oldest", "newest_added": "newest"}.get(sort or ""))
     keep = d["rows"][: max(1, min(int(limit), 100))]
     rows = [{**{k: v for k, v in r.items() if v not in (None, "")}, "wcd_url": f"{BASE}/article/{r['page_id']}"}
             for r in keep]
     return {"rows": rows, "rows_on_site_page": len(d["rows"]), "page": d["page"], "more_pages": d["more"],
             "error": d.get("error"), "grouped": bool(group), "grouped_first_matches_only": bool(d.get("windowed")),
-            "searched": {"query": query, "field": field, "kind": kind, "archived": archived, "group": group}}
+            "searched": {"query": query, "field": field, "kind": kind, "archived": archived, "group": group,
+                         "added_from": added_from, "added_to": added_to, "sort": sort}}
 
 
 @mcp.tool()

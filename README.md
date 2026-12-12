@@ -57,7 +57,7 @@ yourself: `WCD_MCP_TRANSPORT=streamable-http uv run --script server.py` (listens
 | `wcd_overview` | totals, which dump and scope, row counts by kind and template, top cited sites, most-cited articles |
 | `wcd_find_articles` | articles whose title starts with some text; sort by title or by citation count; 100 per page |
 | `wcd_get_article` | one article by `page_id`: metadata, counts by kind, and its citations (optionally one kind, with wikitext, with rendered-page links no citation contains) |
-| `wcd_search_citations` | search all citations by URL prefix, site, citation template, or words in title / work / authors / publisher; filter by kind and by archived or not; `limit` rows per call; `group=true` collapses citations that look the same (same URL, DOI, title and first author, ISBN or footnote text) into one row with a count and example articles |
+| `wcd_search_citations` | search all citations by URL prefix, site, citation template, or words in title / work / authors / publisher; filter by kind and by archived or not; `limit` rows per call; `group=true` collapses citations that look the same (same URL, DOI, title and first author, ISBN or footnote text) into one row with a count and example articles; `added_from` / `added_to` (`2019`, `2019-05` or `2019-05-17`) and `sort=oldest_added\|newest_added` use the date a citation's URL first appeared in its article |
 | `wcd_cited_sites` | cited sites (hosts), most-cited first, optionally by prefix |
 
 Row kinds: `ref` (`<ref>` footnote), `note` (`{{efn}}`, `{{refn}}`), `sfn` (short footnote), `cite` (citation template
@@ -68,6 +68,13 @@ any order (authors are stored as "Last, First"); words under 3 letters are slow,
 seconds (the tool then returns an `error` asking you to narrow it). Grouping is a best guess, not proof of the same
 source; if a search matches too many citations to group in 15 seconds, only the first 10,000 matches are grouped and
 the reply says so (`grouped_first_matches_only`).
+
+**When a citation was added.** Rows that have a URL carry `first_ts` (the date of the first revision of the article
+that contains the URL, with `first_rev` as that revision's id), taken from Wikipedia's full edit history as of
+2026-11-01. `runs` greater than 1 means the URL was removed and added again (`run_ts` is the latest addition),
+`present: false` means it was no longer in the article at that dump, and `how` says so when the match was loose
+(for example `http` changed to `https`). Citations added after 2026-11-01, on newer pages, or without a URL
+have no date, and `sort` leaves them out. Grouped rows carry `first_min` and `first_max`.
 
 ## Files
 
