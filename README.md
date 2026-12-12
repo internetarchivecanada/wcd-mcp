@@ -54,8 +54,8 @@ yourself: `WCD_MCP_TRANSPORT=streamable-http uv run --script server.py` (listens
 
 | tool | what it does |
 |---|---|
-| `wcd_overview` | totals, which dump and scope, row counts by kind and template, top cited sites, most-cited articles |
-| `wcd_find_articles` | articles whose title starts with some text; sort by title or by citation count; 100 per page |
+| `wcd_overview` | totals, which dump and scope, row counts by kind and template, top cited sites, articles with the most unique citations |
+| `wcd_find_articles` | articles whose title starts with some text; sort by title or by unique citation count; 100 per page |
 | `wcd_get_article` | one article by `page_id`: metadata, counts by kind, and its citations (optionally one kind, with wikitext, with rendered-page links no citation contains) |
 | `wcd_search_citations` | search all citations by URL prefix, site, citation template, or words in title / work / authors / publisher; filter by kind and by archived or not; `limit` rows per call; `group=true` collapses citations that look the same (same URL, DOI, title and first author, ISBN or footnote text) into one row with a count and example articles; `added_from` / `added_to` (`2019`, `2019-05` or `2019-05-17`) and `sort=oldest_added\|newest_added` use the date a citation's URL first appeared in its article |
 | `wcd_cited_sites` | cited sites (hosts), most-cited first, optionally by prefix |

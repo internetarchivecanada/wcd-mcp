@@ -49,7 +49,9 @@ mcp = FastMCP(
         "note = {{efn}}/{{refn}} note; sfn = short footnote; cite = citation template outside a footnote; "
         "nested = second or later citation template inside a footnote or note (parent_seq = the footnote's seq); "
         "link = external link outside footnotes. A <ref name=… /> that repeats an earlier footnote is not a new row; "
-        "it adds to that footnote's reuse_count. n_citations counts every kind except link. "
+        "it adds to that footnote's reuse_count. n_citations counts every kind except link; n_unique_citations counts "
+        "only footnotes with different text (a footnote repeated word for word, such as the same short footnote used "
+        "hundreds of times, counts once), and is the better measure of how many sources an article has. "
         "To search by URL give a URL prefix such as 'nytimes.com/1998' (field=url). Searches on title, work, authors "
         "and publisher match every word you give, in any order, and need words of at least 3 letters to be fast. "
         "Broad URL-prefix or very common-word searches can hit the site's 30-second limit; the tool then returns an "
@@ -94,7 +96,7 @@ def wcd_overview(top_hosts: int = 10) -> dict:
     """Totals for the whole database, the dump it came from, and the most-cited sites.
 
     Returns article, citation, URL and site counts, the share of citations with an archive URL, row counts by kind
-    and by citation template, the longest-cited articles, and the top cited sites. Call this first to learn which
+    and by citation template, the articles with the most unique citations (footnotes with different text), and the top cited sites. Call this first to learn which
     Wikipedia dump the data is from and what it covers.
     """
     s = _get("")["s"]
@@ -109,7 +111,9 @@ def wcd_overview(top_hosts: int = 10) -> dict:
         "archive_urls": s["archive_urls"], "archive_urls_that_are_wayback_captures": s["wayback_archive"],
         "rows_by_kind": s["by_kind"], "top_templates": s["templates"],
         "top_cited_sites": s["hosts"][: max(0, min(top_hosts, len(s["hosts"])))],
-        "most_cited_articles": s["top"],
+        "most_cited_articles_by_unique_citations": [
+            {"page_id": t["page_id"], "title": t["title"], "n_unique_citations": t["n"], "n_citations": t["total"]}
+            for t in s["top"]],
         "site": BASE + "/",
     }
 
@@ -118,12 +122,13 @@ def wcd_overview(top_hosts: int = 10) -> dict:
 def wcd_find_articles(title_prefix: str = "", sort: Literal["title", "citations"] = "title", page: int = 1) -> dict:
     """List articles whose title starts with the given text (case-insensitive), 100 per page.
 
-    sort='citations' puts the most-cited articles first. Each row has page_id (use it with wcd_get_article),
-    title, wikitext length in bytes, n citations, how many of them are archived, and the number of external links
-    on the rendered page. An empty prefix lists every article (use sort='citations' for the biggest).
+    sort='citations' puts the articles with the most unique citations first (footnotes with different text; a
+    footnote repeated word for word counts once). Each row has page_id (use it with wcd_get_article), title,
+    wikitext length in bytes, n_unique_citations, citations (every footnote, repeats included), how many of them
+    are archived, and the number of external links on the rendered page. An empty prefix lists every article (use sort='citations' for the biggest).
     """
     d = _get("articles", q=title_prefix.strip(), sort=sort, page=_page(page))
-    rows = [{**r, "wikipedia_url": _wiki(r["title"]), "wcd_url": f"{BASE}/article/{r['page_id']}"} for r in d["rows"]]
+    rows = [{**{("n_unique_citations" if k == "n_unique" else k): v for k, v in r.items()}, "wikipedia_url": _wiki(r["title"]), "wcd_url": f"{BASE}/article/{r['page_id']}"} for r in d["rows"]]
     return {"rows": rows, "page": d["page"], "more_pages": d["more"]}
 
 
@@ -152,7 +157,7 @@ def wcd_get_article(page_id: int, kind: Optional[Kind] = None, include_wikitext:
         "page_id": a["page_id"], "title": a["title"], "wikipedia_url": _wiki(a["title"], a.get("rev_id")),
         "wcd_url": f"{BASE}/article/{a['page_id']}", "revision": a.get("rev_id"), "revision_time": a.get("rev_timestamp"),
         "wikitext_bytes": a.get("length"), "is_disambiguation": a.get("is_disambig"),
-        "n_citations": a.get("n_citations"), "n_links_outside_footnotes": a.get("n_links"),
+        "n_unique_citations": a.get("n_unique"), "n_citations": a.get("n_citations"), "n_links_outside_footnotes": a.get("n_links"),
         "n_with_archive_url": a.get("n_archived"), "n_external_links_on_rendered_page": a.get("n_page_links"),
         "counts_by_kind": {c["kind"]: c["n"] for c in d["counts"]},
         "kind_filter": kind, "rows_matching": len(rows), "rows_returned": len(out_rows),

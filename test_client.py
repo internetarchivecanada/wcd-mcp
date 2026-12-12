@@ -24,10 +24,12 @@ async def main():
                 except Exception: print(text[:300]); return None
             o = await call("wcd_overview", top_hosts=3)
             print({k: o[k] for k in ("dump", "scope", "articles", "citation_and_link_rows")}, [h["host"] for h in o["top_cited_sites"]])
+            print(o["most_cited_articles_by_unique_citations"][:2])
+            assert all(x["n_unique_citations"] <= x["n_citations"] for x in o["most_cited_articles_by_unique_citations"])
             a = await call("wcd_find_articles", title_prefix="Lionel Messi", sort="citations")
-            print([(x["page_id"], x["title"], x["citations"]) for x in a["rows"][:3]], a["more_pages"])
+            print([(x["page_id"], x["title"], x["n_unique_citations"], x["citations"]) for x in a["rows"][:3]], a["more_pages"])
             g = await call("wcd_get_article", page_id=2150841, max_citations=3)
-            print(g["title"], g["n_citations"], g["counts_by_kind"], g["rows_matching"], g["rows_returned"])
+            print(g["title"], g["n_unique_citations"], g["n_citations"], g["counts_by_kind"], g["rows_matching"], g["rows_returned"])
             print(json.dumps(g["citations"][0], ensure_ascii=False)[:300])
             n = await call("wcd_get_article", page_id=2150841, kind="nested", max_citations=2, include_wikitext=True)
             print(n["rows_matching"], n["citations"][0].get("parent_seq"), len(n["citations"][0].get("wikitext", "")))
@@ -46,6 +48,8 @@ async def main():
             assert dt["rows"] and all("2015" <= x["first_ts"][:4] <= "2016" for x in dt["rows"]) and [x["first_ts"] for x in dt["rows"]] == sorted(x["first_ts"] for x in dt["rows"])
             dg = await call("wcd_search_citations", query="history of rome", field="title", group=True, limit=3)
             print([(x["n"], x.get("first_min"), x.get("first_max")) for x in dg["rows"]])
+            ks = await call("wcd_get_article", page_id=9854726, max_citations=1)
+            print(ks["n_unique_citations"], ks["n_citations"]); assert ks["n_unique_citations"] < 400 < ks["n_citations"]
             ga = await call("wcd_get_article", page_id=62250399, max_citations=4)
             print([(c["seq"], c.get("first_ts"), c.get("how")) for c in ga["citations"]])
             bd = await call("wcd_search_citations", query="nytimes.com/2001", added_from="20x", limit=1)
